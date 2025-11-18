@@ -1,0 +1,37 @@
+{
+  "name": "voiceslot-v2",
+  "version": "2.0.0",
+  "private": true,
+  "description": "VoiceSlot - AI-Powered CRM for Gym Trainers",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently \"pnpm --filter=api dev\" \"pnpm --filter=web dev\"",
+    "dev:api": "pnpm --filter=api dev",
+    "dev:web": "pnpm --filter=web dev",
+    "dev:mobile": "pnpm --filter=mobile dev",
+    "build": "pnpm --filter=api build && pnpm --filter=web build",
+    "build:api": "pnpm --filter=api build",
+    "build:web": "pnpm --filter=web build",
+    "test": "pnpm --filter=api test && pnpm --filter=web test",
+    "test:api": "pnpm --filter=api test",
+    "test:web": "pnpm --filter=web test",
+    "lint": "pnpm --filter=api lint && pnpm --filter=web lint",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
+    "clean": "pnpm --filter=api clean && pnpm --filter=web clean",
+    "db:migrate": "pnpm --filter=api db:migrate",
+    "db:seed": "pnpm --filter=api db:seed",
+    "db:studio": "pnpm --filter=api db:studio"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "prettier": "^3.2.4",
+    "typescript": "^5.3.3"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=8.0.0"
+  }
+}

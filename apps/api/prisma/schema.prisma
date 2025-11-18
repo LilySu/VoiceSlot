@@ -1,0 +1,430 @@
+// Prisma Schema for VoiceSlot v2
+// Database: PostgreSQL 15+
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// CORE ENTITIES
+// ============================================================================
+
+model Trainer {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  fullName  String   @map("full_name")
+  phoneNumber String? @map("phone_number")
+
+  // Password (hashed)
+  passwordHash String @map("password_hash")
+
+  // Twilio Configuration
+  twilioPhoneNumber String? @unique @map("twilio_phone_number")
+  twilioPhoneSid    String? @map("twilio_phone_sid")
+
+  // Configuration
+  timezone              String  @default("America/Los_Angeles")
+  sessionDurationMinutes Int    @default(60) @map("session_duration_minutes")
+  bufferTimeMinutes     Int     @default(15) @map("buffer_time_minutes")
+
+  // IVR Configuration (JSON)
+  ivrConfig Json @default("{\"greeting\": {\"type\": \"tts\", \"content\": \"Thank you for calling.\"}, \"options\": []}") @map("ivr_config")
+
+  // Info Scripts
+  mainInfoScript  String? @map("main_info_script") @db.Text
+  customGreeting  String? @map("custom_greeting") @db.Text
+
+  // Status
+  isActive            Boolean @default(true) @map("is_active")
+  onboardingCompleted Boolean @default(false) @map("onboarding_completed")
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  clients               Client[]
+  locations             Location[]
+  availabilityPatterns  AvailabilityPattern[]
+  availabilityOverrides AvailabilityOverride[]
+  appointments          Appointment[]
+  calendarConnections   CalendarConnection[]
+  callSessions          CallSession[]
+  conversationTranscripts ConversationTranscript[]
+  customFlows           CustomFlow[]
+  notificationQueue     NotificationQueue[]
+  auditLogs             AuditLog[]
+
+  @@map("trainers")
+}
+
+model Client {
+  id          String  @id @default(uuid())
+  trainerId   String  @map("trainer_id")
+  trainer     Trainer @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+
+  fullName    String  @map("full_name")
+  phoneNumber String  @map("phone_number")
+  email       String?
+
+  // Client notes
+  notes String? @db.Text
+
+  // Status
+  isActive Boolean @default(true) @map("is_active")
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  appointments Appointment[]
+
+  @@unique([trainerId, phoneNumber])
+  @@index([trainerId, phoneNumber])
+  @@map("clients")
+}
+
+model Location {
+  id        String  @id @default(uuid())
+  trainerId String  @map("trainer_id")
+  trainer   Trainer @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+
+  name    String
+  address String? @db.Text
+  color   String  @default("#7C4DFF") // Hex color for UI
+
+  // Status
+  isActive Boolean @default(true) @map("is_active")
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  availabilityPatterns  AvailabilityPattern[]
+  availabilityOverrides AvailabilityOverride[]
+  appointments          Appointment[]
+
+  @@map("locations")
+}
+
+// ============================================================================
+// AVAILABILITY
+// ============================================================================
+
+model AvailabilityPattern {
+  id         String   @id @default(uuid())
+  trainerId  String   @map("trainer_id")
+  trainer    Trainer  @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  locationId String   @map("location_id")
+  location   Location @relation(fields: [locationId], references: [id], onDelete: Cascade)
+
+  // Recurring pattern (0 = Sunday, 6 = Saturday)
+  dayOfWeek Int      @map("day_of_week") // 0-6
+  startTime String   @map("start_time") // HH:mm format
+  endTime   String   @map("end_time")   // HH:mm format
+
+  // Status
+  isActive Boolean @default(true) @map("is_active")
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([trainerId, dayOfWeek])
+  @@map("availability_patterns")
+}
+
+model AvailabilityOverride {
+  id           String   @id @default(uuid())
+  trainerId    String   @map("trainer_id")
+  trainer      Trainer  @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  locationId   String   @map("location_id")
+  location     Location @relation(fields: [locationId], references: [id], onDelete: Cascade)
+
+  // Specific date
+  specificDate DateTime @map("specific_date") @db.Date
+  startTime    String?  @map("start_time") // NULL means unavailable
+  endTime      String?  @map("end_time")
+
+  // If NULL times, this is a blocked day
+  isAvailable Boolean @default(true) @map("is_available")
+  reason      String? // "Holiday", "Vacation", etc.
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("availability_overrides")
+}
+
+// ============================================================================
+// APPOINTMENTS
+// ============================================================================
+
+model Appointment {
+  id         String   @id @default(uuid())
+  trainerId  String   @map("trainer_id")
+  trainer    Trainer  @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  clientId   String?  @map("client_id")
+  client     Client?  @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  locationId String?  @map("location_id")
+  location   Location? @relation(fields: [locationId], references: [id], onDelete: SetNull)
+
+  // Scheduling
+  startTime DateTime @map("start_time") @db.Timestamptz
+  endTime   DateTime @map("end_time") @db.Timestamptz
+  timezone  String
+
+  // Metadata
+  type   String @default("training")
+  status String @default("scheduled") // scheduled, confirmed, cancelled, completed, no_show
+
+  // Call metadata
+  callSid                  String? @map("call_sid")
+  conversationTranscriptId String? @map("conversation_transcript_id")
+
+  // Notes
+  notes     String? @db.Text
+  createdBy String  @default("manual") @map("created_by") // ai, manual, client_portal
+
+  // Cancellation
+  cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz
+  cancellationReason String?   @map("cancellation_reason") @db.Text
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  externalCalendarEvents ExternalCalendarEvent[]
+
+  @@index([trainerId, startTime])
+  @@index([status])
+  @@map("appointments")
+}
+
+// ============================================================================
+// CALENDAR INTEGRATION
+// ============================================================================
+
+model CalendarConnection {
+  id        String  @id @default(uuid())
+  trainerId String  @map("trainer_id")
+  trainer   Trainer @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+
+  // Provider
+  provider     String // google, apple, outlook
+  accountEmail String @map("account_email")
+
+  // OAuth tokens (should be encrypted at application level)
+  accessToken     String   @map("access_token") @db.Text
+  refreshToken    String?  @map("refresh_token") @db.Text
+  tokenExpiresAt  DateTime? @map("token_expires_at") @db.Timestamptz
+
+  // Selected calendar
+  calendarId String? @map("calendar_id")
+
+  // Sync settings
+  syncEnabled Boolean   @default(true) @map("sync_enabled")
+  lastSyncAt  DateTime? @map("last_sync_at") @db.Timestamptz
+  syncStatus  String    @default("active") @map("sync_status")
+
+  // Webhook (for push notifications from provider)
+  webhookChannelId String?   @map("webhook_channel_id")
+  webhookExpiresAt DateTime? @map("webhook_expires_at") @db.Timestamptz
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  externalCalendarEvents ExternalCalendarEvent[]
+
+  @@unique([trainerId, provider, accountEmail])
+  @@map("calendar_connections")
+}
+
+model ExternalCalendarEvent {
+  id                    String             @id @default(uuid())
+  appointmentId         String             @map("appointment_id")
+  appointment           Appointment        @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  calendarConnectionId  String             @map("calendar_connection_id")
+  calendarConnection    CalendarConnection @relation(fields: [calendarConnectionId], references: [id], onDelete: Cascade)
+
+  // External event details
+  provider        String
+  externalEventId String @map("external_event_id")
+
+  // Sync tracking
+  lastSyncedAt DateTime  @map("last_synced_at") @default(now()) @db.Timestamptz
+  syncError    String?   @map("sync_error") @db.Text
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([calendarConnectionId, externalEventId])
+  @@index([appointmentId])
+  @@map("external_calendar_events")
+}
+
+// ============================================================================
+// CALL SESSIONS & TRANSCRIPTS
+// ============================================================================
+
+model CallSession {
+  id                String   @id @default(uuid())
+  trainerId         String   @map("trainer_id")
+  trainer           Trainer  @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+
+  // Call details
+  callSid           String   @unique @map("call_sid")
+  callerPhoneNumber String   @map("caller_phone_number")
+
+  // Timing
+  startTime       DateTime @map("start_time") @db.Timestamptz
+  endTime         DateTime? @map("end_time") @db.Timestamptz
+  durationSeconds Int?     @map("duration_seconds")
+
+  // Flow tracking
+  ivrPath        Json    @default("[]") @map("ivr_path") // ['main_menu', 'schedule', 'confirm']
+  selectedOption String? @map("selected_option")
+
+  // Outcome
+  outcome String? // appointment_booked, transferred, info_provided, abandoned, error, voicemail
+
+  // Recording
+  recordingUrl      String? @map("recording_url") @db.Text
+  recordingDuration Int?    @map("recording_duration")
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  conversationTranscripts ConversationTranscript[]
+
+  @@index([trainerId, startTime])
+  @@map("call_sessions")
+}
+
+model ConversationTranscript {
+  id            String      @id @default(uuid())
+  callSessionId String      @map("call_session_id")
+  callSession   CallSession @relation(fields: [callSessionId], references: [id], onDelete: Cascade)
+  trainerId     String      @map("trainer_id")
+  trainer       Trainer     @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+
+  // Transcript data
+  messages Json @default("[]") // Array of {role, content, timestamp}
+
+  // Summary
+  summary          String? @db.Text
+  extractedEntities Json?   @map("extracted_entities") // Names, dates, times extracted by AI
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("conversation_transcripts")
+}
+
+// ============================================================================
+// CUSTOM FLOWS
+// ============================================================================
+
+model CustomFlow {
+  id          String  @id @default(uuid())
+  trainerId   String  @map("trainer_id")
+  trainer     Trainer @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+
+  name        String
+  description String? @db.Text
+
+  // Flow type: script_read, webhook, ai_conversation
+  flowType String @map("flow_type")
+
+  // Configuration (JSON)
+  config Json // Structure depends on flowType
+
+  // IVR integration
+  ivrDigit String? @map("ivr_digit") // Which key triggers this flow
+
+  // Status
+  isActive Boolean @default(true) @map("is_active")
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("custom_flows")
+}
+
+// ============================================================================
+// NOTIFICATIONS
+// ============================================================================
+
+model NotificationQueue {
+  id        String  @id @default(uuid())
+  trainerId String  @map("trainer_id")
+  trainer   Trainer @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+
+  // Notification details
+  type      String // sms, email, push
+  recipient String
+  subject   String?
+  body      String  @db.Text
+
+  // Template (optional)
+  templateId        String? @map("template_id")
+  templateVariables Json?   @map("template_variables")
+
+  // Status
+  status String @default("pending") // pending, sent, failed, cancelled
+
+  // Scheduling
+  scheduledFor DateTime  @default(now()) @map("scheduled_for") @db.Timestamptz
+  sentAt       DateTime? @map("sent_at") @db.Timestamptz
+  errorMessage String?   @map("error_message") @db.Text
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("notification_queue")
+}
+
+// ============================================================================
+// AUDIT LOG
+// ============================================================================
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  trainerId  String?  @map("trainer_id")
+  trainer    Trainer? @relation(fields: [trainerId], references: [id], onDelete: SetNull)
+
+  // Entity details
+  entityType String  @map("entity_type") // appointment, availability, etc.
+  entityId   String? @map("entity_id")
+
+  // Action
+  action String // created, updated, deleted
+  changes Json? // Old and new values
+
+  // Who performed the action
+  performedBy String? @map("performed_by") // system, ai, trainer, client
+  ipAddress   String? @map("ip_address")
+  userAgent   String? @map("user_agent") @db.Text
+
+  // Timestamp
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("audit_log")
+}
